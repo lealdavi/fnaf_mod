@@ -12,7 +12,7 @@ dependencies = [
 ]
 
 [project.scripts]
-fnaf-mod = "fnaf_mod:main"
+fnaf-mod = "fnaf_mod.cli.app:app"
 
 [dependency-groups]
 dev = [

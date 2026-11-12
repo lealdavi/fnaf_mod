@@ -1,2 +1,1 @@
-def main() -> None:
-    print("Hello from fnaf-mod!")
+"""Ferramenta de detecção, backup e integridade para FNAF Mod."""
