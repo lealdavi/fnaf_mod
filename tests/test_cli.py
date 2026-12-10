@@ -39,7 +39,7 @@ def test_version_command(cli_runner: CliRunner) -> None:
     result = cli_runner.invoke(app, ["version"])
 
     assert result.exit_code == 0
-    assert "fnaf-mod 0.1.0" in result.stdout
+    assert "fnaf-mod 1.0.0" in result.stdout
 
 
 def test_help_lists_all_commands(cli_runner: CliRunner) -> None:

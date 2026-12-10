@@ -35,5 +35,30 @@ jobs:
       - name: Type check
         run: uv run mypy src
 
-      - name: Tests
+      - name: Tests and coverage
+        run: uv run pytest
+
+  windows:
+    name: Windows / Python 3.12
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Lint
+        run: uv run ruff check .
+
+      - name: Type check
+        run: uv run mypy src
+
+      - name: Tests and coverage
         run: uv run pytest
