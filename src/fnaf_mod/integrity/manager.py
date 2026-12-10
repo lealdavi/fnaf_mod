@@ -7,16 +7,17 @@ from pathlib import Path
 
 @dataclass(frozen=True, slots=True)
 class IntegrityIssue:
-    """Arquivo ausente ou divergente em relação ao esperado."""
+    """Arquivo ausente, divergente ou não previsto."""
 
     path: Path
     expected: str | None = None
     actual: str | None = None
+    kind: str = "modified"
 
 
 class IntegrityManager(ABC):
     """Contrato para verificação de integridade."""
 
     @abstractmethod
-    def verify(self, root: Path) -> tuple[IntegrityIssue, ...]:
-        """Verifica a integridade dos arquivos e retorna as divergências."""
+    def verify(self, root: Path, manifest: Path) -> tuple[IntegrityIssue, ...]:
+        """Compara ``root`` com o manifesto e retorna as divergências."""

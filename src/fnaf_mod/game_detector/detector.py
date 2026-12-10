@@ -16,6 +16,14 @@ class GameInstallation:
 class GameDetector(ABC):
     """Contrato para detecção da instalação do jogo."""
 
+    def __init__(self, root: Path) -> None:
+        self._root = root
+
+    @property
+    def root(self) -> Path:
+        """Diretório candidato a instalação."""
+        return self._root
+
     @abstractmethod
-    def detect(self) -> GameInstallation | None:
-        """Detecta e retorna a instalação, se encontrada."""
+    def detect(self) -> GameInstallation:
+        """Detecta e retorna a instalação, ou levanta DetectionError."""

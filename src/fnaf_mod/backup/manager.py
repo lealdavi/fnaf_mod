@@ -11,14 +11,16 @@ class BackupResult:
 
     source: Path
     destination: Path
+    manifest: Path | None = None
+    file_count: int = 0
 
 
 class BackupManager(ABC):
     """Contrato para criação e restauração de backups."""
 
     @abstractmethod
-    def create(self, source: Path, destination: Path) -> BackupResult:
-        """Cria um backup a partir da origem informada."""
+    def create(self, root: Path, destination: Path) -> BackupResult:
+        """Cria um backup da instalação em ``root`` no diretório ``destination``."""
 
     @abstractmethod
     def restore(self, backup: Path, destination: Path) -> None:
