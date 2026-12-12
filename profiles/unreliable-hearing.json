@@ -1,0 +1,73 @@
+{
+  "name": "unreliable-hearing",
+  "version": 1,
+  "seed": 2026,
+  "description": "Distorce sutilmente o áudio para simular uma audição não confiável.",
+  "operations": [
+    {
+      "target": "audio/footsteps_left.wav",
+      "transform": "gain",
+      "params": {
+        "factor": 0.92
+      }
+    },
+    {
+      "target": "audio/footsteps_left.wav",
+      "transform": "pitch_shift",
+      "params": {
+        "semitones": -0.35
+      }
+    },
+    {
+      "target": "audio/breathing.wav",
+      "transform": "gain",
+      "params": {
+        "factor": 1.06
+      }
+    },
+    {
+      "target": "audio/breathing.wav",
+      "transform": "time_stretch",
+      "params": {
+        "rate": 0.98
+      }
+    },
+    {
+      "target": "audio/door_creak.wav",
+      "transform": "echo",
+      "params": {
+        "delay_ms": 45.0,
+        "decay": 0.18
+      }
+    },
+    {
+      "target": "audio/door_creak.wav",
+      "transform": "pitch_shift",
+      "params": {
+        "semitones": 0.25
+      }
+    },
+    {
+      "target": "audio/ambience.wav",
+      "transform": "time_stretch",
+      "params": {
+        "rate": 1.03
+      }
+    },
+    {
+      "target": "audio/ambience.wav",
+      "transform": "echo",
+      "params": {
+        "delay_ms": 70.0,
+        "decay": 0.12
+      }
+    },
+    {
+      "target": "audio/ambience.wav",
+      "transform": "gain",
+      "params": {
+        "factor": 0.95
+      }
+    }
+  ]
+}

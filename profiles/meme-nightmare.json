@@ -1,0 +1,29 @@
+{
+  "name": "meme-nightmare",
+  "version": 1,
+  "seed": 2026,
+  "description": "Substitui sons do jogo por efeitos cômicos sintetizados.",
+  "operations": [
+    {
+      "target": "audio/footsteps_left.wav",
+      "transform": "replace",
+      "params": {
+        "asset": "assets/meme/airhorn_synth.wav"
+      }
+    },
+    {
+      "target": "audio/breathing.wav",
+      "transform": "replace",
+      "params": {
+        "asset": "assets/meme/sad_trombone_synth.wav"
+      }
+    },
+    {
+      "target": "audio/door_creak.wav",
+      "transform": "replace",
+      "params": {
+        "asset": "assets/meme/bonk_synth.wav"
+      }
+    }
+  ]
+}

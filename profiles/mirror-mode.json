@@ -1,0 +1,12 @@
+{
+  "name": "mirror-mode",
+  "version": 1,
+  "seed": 2026,
+  "description": "Inverte os canais estéreo dos arquivos selecionados.",
+  "operations": [
+    {
+      "target": "audio/footsteps_left.wav",
+      "transform": "swap_stereo_channels"
+    }
+  ]
+}
