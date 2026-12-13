@@ -21,7 +21,7 @@ def test_configure_logging_sets_root_level() -> None:
 
 def test_jsonl_formatter_emits_valid_json() -> None:
     record = logging.LogRecord("test", logging.INFO, __file__, 1, "olá", None, None)
-    record.fields = {"event": "apply"}  # type: ignore[attr-defined]
+    record.fields = {"event": "apply"}
 
     payload = json.loads(JsonlFormatter().format(record))
 
@@ -42,6 +42,23 @@ def test_configure_logging_writes_jsonl_file(tmp_path: Path) -> None:
     assert len(lines) == 1
     payload = json.loads(lines[0])
     assert payload["command"] == "status"
+
+
+def test_configure_logging_appends_across_runs(tmp_path: Path) -> None:
+    log_path = tmp_path / "logs" / "app.jsonl"
+
+    configure_logging(logging.INFO, log_path, jsonl=True)
+    logging.getLogger("first").info("primeira")
+    for handler in logging.getLogger().handlers:
+        handler.flush()
+
+    configure_logging(logging.INFO, log_path, jsonl=True)
+    logging.getLogger("second").info("segunda")
+    for handler in logging.getLogger().handlers:
+        handler.flush()
+
+    lines = log_path.read_text(encoding="utf-8").splitlines()
+    assert [json.loads(line)["message"] for line in lines] == ["primeira", "segunda"]
 
 
 def test_configure_logging_ignores_unwritable_log_file(tmp_path: Path) -> None:

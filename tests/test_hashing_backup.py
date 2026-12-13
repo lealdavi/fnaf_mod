@@ -1,12 +1,13 @@
 """Testes do backup em disco com hashes."""
 
 import hashlib
+import json
 from pathlib import Path
 
 import pytest
 
 from fnaf_mod.backup import BackupManifest, HashingBackupManager, ManifestEntry
-from fnaf_mod.errors import BackupError, RestoreError, UnsafePathError
+from fnaf_mod.errors import BackupError, ManifestError, RestoreError, UnsafePathError
 from fnaf_mod.paths import FILES_DIR_NAME, MANIFEST_NAME
 
 
@@ -156,6 +157,33 @@ def test_restore_requires_files_directory(tmp_path: Path) -> None:
     BackupManifest.create(tmp_path, []).save(backup / MANIFEST_NAME)
 
     with pytest.raises(RestoreError, match="ausente"):
+        HashingBackupManager().restore(backup, root)
+
+
+def test_restore_rejects_tampered_manifest_hash(tmp_path: Path) -> None:
+    root = tmp_path / "game"
+    root.mkdir()
+    (root / "game.exe").write_bytes(b"original")
+    backup = tmp_path / "backup"
+    HashingBackupManager().create(root, backup)
+    manifest_path = backup / MANIFEST_NAME
+    payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+    payload["entries"][0]["sha256"] = hashlib.sha256(b"tampered").hexdigest()
+    manifest_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(RestoreError, match="corrompido"):
+        HashingBackupManager().restore(backup, root)
+
+    assert (backup / FILES_DIR_NAME / "game.exe").read_bytes() == b"original"
+
+
+def test_restore_requires_manifest(tmp_path: Path) -> None:
+    root = tmp_path / "game"
+    root.mkdir()
+    backup = tmp_path / "backup"
+    (backup / FILES_DIR_NAME).mkdir(parents=True)
+
+    with pytest.raises(ManifestError, match="não encontrado"):
         HashingBackupManager().restore(backup, root)
 
 
