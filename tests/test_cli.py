@@ -46,7 +46,7 @@ def test_help_lists_all_commands(cli_runner: CliRunner) -> None:
     result = cli_runner.invoke(app, ["--help"])
 
     assert result.exit_code == 0
-    for command in ("version", "status", "apply", "restore", "verify"):
+    for command in ("version", "profiles", "status", "apply", "restore", "verify"):
         assert command in result.stdout
 
 

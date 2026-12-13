@@ -10,7 +10,12 @@ from typing import Annotated, NoReturn
 
 import typer
 
-from fnaf_mod.apply import apply_transformation, get_transformation
+from fnaf_mod.apply import (
+    Transformation,
+    TransformStep,
+    apply_transformation,
+    get_transformation,
+)
 from fnaf_mod.backup import BackupManifest, HashingBackupManager
 from fnaf_mod.errors import (
     DetectionError,
@@ -22,7 +27,9 @@ from fnaf_mod.errors import (
 from fnaf_mod.game_detector import FnafGameDetector
 from fnaf_mod.integrity import ManifestIntegrityManager
 from fnaf_mod.logger import configure_logging
+from fnaf_mod.mod import ProfileTransformation
 from fnaf_mod.paths import EXPECTED_MANIFEST_NAME, MANIFEST_NAME, backup_directory
+from fnaf_mod.profiles import ProfileOperation, load_profile
 from fnaf_mod.transformations import load_transformations
 
 app = typer.Typer(
@@ -70,6 +77,36 @@ def main(
 def version() -> None:
     """Exibe a versão atual do projeto."""
     typer.echo(f"fnaf-mod {get_version('fnaf-mod')}")
+
+
+@app.command()
+def profiles(json_output: JsonOption = False) -> None:
+    """Lista os perfis de modificação disponíveis."""
+    try:
+        loaded = load_transformations()
+    except FnafModError as exc:
+        _fail(exc, "profiles")
+
+    payload = [
+        {
+            "name": transformation.profile.name,
+            "version": transformation.profile.version,
+            "description": transformation.profile.description,
+            "operations": len(transformation.profile.operations),
+        }
+        for transformation in sorted(loaded, key=lambda item: item.profile.name)
+    ]
+    if json_output:
+        typer.echo(json.dumps(payload, indent=2, ensure_ascii=False))
+    elif not payload:
+        typer.echo("Nenhum perfil encontrado.")
+    else:
+        for item in payload:
+            operations = item["operations"]
+            label = "operação" if operations == 1 else "operações"
+            typer.echo(f"{item['name']} (v{item['version']}) - {operations} {label}")
+            typer.echo(f"  {item['description']}")
+    _log("profiles", "command_ok", profiles=len(payload))
 
 
 @app.command()
@@ -128,8 +165,20 @@ def apply(
     backup: BackupOption = None,
     transformation: Annotated[
         str,
-        typer.Option("--transformation", "-t", help="Nome da transformação registrada."),
+        typer.Option(
+            "--transformation",
+            "-t",
+            help="Nome de um perfil registrado (por exemplo: mirror-mode).",
+        ),
     ] = "default",
+    profile: Annotated[
+        Path | None,
+        typer.Option(
+            "--profile",
+            "-p",
+            help="Aplica um arquivo JSON de perfil externo.",
+        ),
+    ] = None,
     dry_run: Annotated[
         bool,
         typer.Option("--dry-run", help="Mostra o plano sem escrever."),
@@ -142,8 +191,14 @@ def apply(
     """Cria um backup e aplica uma transformação registrada."""
     try:
         installation = FnafGameDetector(_resolve_root(root)).detect()
-        load_transformations()
-        selected = get_transformation(transformation)
+        selected: Transformation
+        if profile is not None:
+            if transformation != "default":
+                raise TransformationError("use apenas um de --profile ou --transformation por vez.")
+            selected = _load_external_profile(profile)
+        else:
+            load_transformations()
+            selected = get_transformation(transformation)
         _log(
             "apply",
             "command_start",
@@ -152,10 +207,10 @@ def apply(
         )
         backup_dir = (backup or backup_directory(installation.root)).resolve()
         steps = selected.plan(installation)
+        typer.echo(f"Plano para {installation.root}:")
+        _print_plan(selected, steps)
         if dry_run:
-            typer.echo(f"{len(steps)} arquivo(s) seriam escritos:")
-            for step in steps:
-                typer.echo(f"  {step.path}")
+            typer.echo(f"{len(steps)} arquivo(s) seriam escritos.")
             _log("apply", "dry_run", steps=len(steps))
             return
         if not yes and not typer.confirm(
@@ -282,6 +337,38 @@ def _resolve_root(root: Path | None) -> Path:
     return (root or Path.cwd()).expanduser()
 
 
+def _load_external_profile(path: Path) -> ProfileTransformation:
+    """Carrega um perfil externo e usa sua pasta como raiz de assets."""
+    profile_path = path.expanduser()
+    try:
+        profile = load_profile(profile_path)
+    except (OSError, ValueError) as exc:
+        raise TransformationError(
+            f"não foi possível carregar o perfil {profile_path}: {exc}"
+        ) from exc
+    return ProfileTransformation(profile, profile_path.resolve().parent)
+
+
+def _describe_operation(operation: ProfileOperation) -> str:
+    """Formata uma operação para o preview da CLI."""
+    if not operation.params:
+        return operation.transform
+    params = ", ".join(f"{key}={value}" for key, value in sorted(operation.params.items()))
+    return f"{operation.transform}({params})"
+
+
+def _print_plan(selected: Transformation, steps: tuple[TransformStep, ...]) -> None:
+    """Mostra os alvos e as operações que serão executadas."""
+    typer.echo(f"  {len(steps)} arquivo(s)")
+    if isinstance(selected, ProfileTransformation):
+        for target, operations in selected.grouped_operations():
+            chain = " -> ".join(_describe_operation(operation) for operation in operations)
+            typer.echo(f"  {target}: {chain}")
+    else:
+        for step in steps:
+            typer.echo(f"  {step.path}")
+
+
 def _parse_level(value: str) -> int:
     level = getattr(logging, value.upper(), None)
     if not isinstance(level, int):
@@ -318,7 +405,6 @@ def _fail(error: FnafModError, command: str) -> NoReturn:
                 "error_type": type(error).__name__,
             }
         },
-        exc_info=True,
     )
     typer.secho(f"erro: {error}", fg=typer.colors.RED, err=True)
     raise typer.Exit(code=_exit_code(error))
