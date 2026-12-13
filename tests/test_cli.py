@@ -8,8 +8,10 @@ from typer.testing import CliRunner
 
 from fnaf_mod import apply as apply_module
 from fnaf_mod.apply import Transformation, TransformStep
+from fnaf_mod.backup import BackupManifest, ManifestEntry
 from fnaf_mod.cli.app import app
 from fnaf_mod.game_detector import GameInstallation
+from fnaf_mod.paths import FILES_DIR_NAME, MANIFEST_NAME
 
 PRIMARY = "FiveNightsatFreddys4.exe"
 
@@ -187,6 +189,24 @@ def test_restore_corrupted_backup_fails(
 
     assert result.exit_code == 4
     assert "corrompido" in _combined(result)
+
+
+def test_restore_unsafe_path_exits_with_code_3(cli_runner: CliRunner, installed_game: Path) -> None:
+    backup = installed_game / ".fnaf-mod-backup"
+    (backup / FILES_DIR_NAME).mkdir(parents=True)
+    entry = ManifestEntry(path="../escape.txt", size=0, sha256="a" * 64)
+    BackupManifest.create(installed_game, [entry]).save(backup / MANIFEST_NAME)
+
+    # Silencia o log de diagnóstico para checar apenas a saída voltada ao usuário.
+    result = cli_runner.invoke(
+        app,
+        ["--log-level", "CRITICAL", "restore", "--root", str(installed_game), "--yes"],
+    )
+
+    assert result.exit_code == 3
+    combined = _combined(result)
+    assert "erro: caminho inválido" in combined
+    assert "Traceback" not in combined
 
 
 def test_log_file_is_created(cli_runner: CliRunner, installed_game: Path, tmp_path: Path) -> None:
