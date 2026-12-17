@@ -125,28 +125,42 @@ def _invoke_apply(
     )
 
 
-@pytest.mark.parametrize(
-    ("profile_name", "targets"),
-    [
-        (
-            "unreliable-hearing",
-            [BREATHING, BREATH, KITCHEN, FRED_LAUGH, DISTANT_LAUGH, WALK],
+def _write_profile_json(path: Path, name: str, operations: list[dict]) -> Path:
+    """Grava um perfil de arquivo (file) para os testes."""
+    path.write_text(
+        json.dumps(
+            {
+                "name": name,
+                "version": 1,
+                "seed": 7,
+                "description": "Perfil de teste.",
+                "operations": operations,
+            }
         ),
-    ],
-)
-def test_apply_and_restore_profile(
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_apply_and_restore_unreliable_hearing_runtime(
     cli_runner: CliRunner,
     game_root: Path,
-    profile_name: str,
-    targets: list[str],
 ) -> None:
-    originals = {target: (game_root / target).read_bytes() for target in targets}
+    """unreliable-hearing é runtime: gera transform_mode.txt e não toca nos WAVs."""
+    watched = [BREATHING, BREATH, KITCHEN, FRED_LAUGH, DISTANT_LAUGH, WALK]
+    originals = {target: (game_root / target).read_bytes() for target in watched}
 
-    applied = _invoke_apply(cli_runner, game_root, "--transformation", profile_name)
+    applied = _invoke_apply(cli_runner, game_root, "--transformation", "unreliable-hearing")
 
     assert applied.exit_code == 0, _combined(applied)
-    for target in targets:
-        assert (game_root / target).read_bytes() != originals[target]
+    config = (game_root / "transform_mode.txt").read_text(encoding="utf-8")
+    assert config.splitlines() == [
+        "9600:unreliable",
+        "105840:unreliable",
+        "211680:unreliable",
+    ]
+    for target in watched:
+        assert (game_root / target).read_bytes() == originals[target]
 
     verified = cli_runner.invoke(app, ["verify", "--root", str(game_root)])
     assert verified.exit_code == 0, _combined(verified)
@@ -154,7 +168,8 @@ def test_apply_and_restore_profile(
     restored = cli_runner.invoke(app, ["restore", "--root", str(game_root), "--yes"])
 
     assert restored.exit_code == 0, _combined(restored)
-    for target in targets:
+    assert not (game_root / "transform_mode.txt").exists()
+    for target in watched:
         assert (game_root / target).read_bytes() == originals[target]
 
 
@@ -181,8 +196,10 @@ def test_dry_run_lists_targets_and_operations(cli_runner: CliRunner, game_root: 
     )
 
     assert result.exit_code == 0, _combined(result)
-    assert BREATHING in result.stdout
-    assert "gain(factor=0.92) -> pitch_shift(semitones=-0.35)" in result.stdout
+    assert "transform_mode.txt" in result.stdout
+    assert "buffer 9600: unreliable" in result.stdout
+    assert "buffer 105840: unreliable" in result.stdout
+    assert "buffer 211680: unreliable" in result.stdout
     assert not (game_root / ".fnaf-mod-backup").exists()
 
 
@@ -270,7 +287,7 @@ def test_profiles_text_output(cli_runner: CliRunner) -> None:
     assert result.exit_code == 0, _combined(result)
     assert "meme-nightmare (v2) - 1 operação [swap]" in result.stdout
     assert "mirror-mode (v4) - 3 operações [swap]" in result.stdout
-    assert "unreliable-hearing (v1) - 9 operações" in result.stdout
+    assert "unreliable-hearing (v2) - 3 operações [swap]" in result.stdout
     assert "Substitui sons longos por zegotinha (via dsound.dll)." in result.stdout
 
 
@@ -281,13 +298,24 @@ def test_profiles_json_output(cli_runner: CliRunner) -> None:
     payload = json.loads(result.stdout)
     by_name = {item["name"]: item for item in payload}
     assert set(by_name) == {"meme-nightmare", "mirror-mode", "unreliable-hearing"}
-    assert by_name["unreliable-hearing"]["version"] == 1
-    assert by_name["unreliable-hearing"]["operations"] == 9
+    assert by_name["unreliable-hearing"]["version"] == 2
+    assert by_name["unreliable-hearing"]["operations"] == 3
+    assert by_name["unreliable-hearing"]["type"] == "swap"
     assert by_name["mirror-mode"]["description"]
 
 
-def test_profile_transformation_groups_chained_operations() -> None:
-    profile = load_profile(PROFILES_DIR / "unreliable-hearing.json")
+def test_profile_transformation_groups_chained_operations(tmp_path: Path) -> None:
+    profile_path = _write_profile_json(
+        tmp_path / "chained.json",
+        "chained",
+        [
+            {"target": BREATHING, "transform": "gain", "params": {"factor": 0.92}},
+            {"target": BREATHING, "transform": "pitch_shift", "params": {"semitones": -0.35}},
+            {"target": WALK, "transform": "time_stretch", "params": {"rate": 1.03}},
+            {"target": WALK, "transform": "gain", "params": {"factor": 0.95}},
+        ],
+    )
+    profile = load_profile(profile_path)
     transformation = ProfileTransformation(profile, PROJECT_ROOT)
 
     grouped = dict(transformation.grouped_operations())
@@ -302,10 +330,51 @@ def test_profile_transformation_groups_chained_operations() -> None:
     ]
 
 
-def test_missing_target_returns_exit_code_2(cli_runner: CliRunner, game_root: Path) -> None:
-    (game_root / BREATHING).unlink()
+def test_unreliable_hearing_rejects_params(tmp_path: Path) -> None:
+    """O modo composto 'unreliable' não aceita parâmetros no MVP."""
+    profile_path = tmp_path / "unreliable-params.json"
+    profile_path.write_text(
+        json.dumps(
+            {
+                "name": "unreliable-params",
+                "version": 1,
+                "seed": 7,
+                "description": "unreliable com parâmetros.",
+                "operations": [
+                    {
+                        "buffer_size": 9600,
+                        "transform": "unreliable",
+                        "params": {"gain": 0.5},
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
 
-    result = _invoke_apply(cli_runner, game_root, "--transformation", "unreliable-hearing")
+    from fnaf_mod.swap_profiles import load_swap_profile
+    from fnaf_mod.swap_transformation import SwapTransformation
+
+    profile = load_swap_profile(profile_path)
+    transformation = SwapTransformation(profile, PROJECT_ROOT)
+
+    with pytest.raises(TransformationError, match="unreliable"):
+        transformation.plan(GameInstallation(root=tmp_path))
+
+
+def test_missing_target_returns_exit_code_2(
+    cli_runner: CliRunner,
+    game_root: Path,
+    tmp_path: Path,
+) -> None:
+    (game_root / BREATHING).unlink()
+    profile_path = _write_profile_json(
+        tmp_path / "missing-target.json",
+        "missing-target",
+        [{"target": BREATHING, "transform": "gain", "params": {"factor": 0.9}}],
+    )
+
+    result = _invoke_apply(cli_runner, game_root, "--profile", str(profile_path))
 
     assert result.exit_code == 2
     assert "arquivo alvo não encontrado" in _combined(result)
@@ -315,10 +384,16 @@ def test_missing_target_returns_exit_code_2(cli_runner: CliRunner, game_root: Pa
 def test_invalid_target_wav_returns_exit_code_2(
     cli_runner: CliRunner,
     game_root: Path,
+    tmp_path: Path,
 ) -> None:
     (game_root / BREATHING).write_bytes(b"not a wav")
+    profile_path = _write_profile_json(
+        tmp_path / "invalid-wav.json",
+        "invalid-wav",
+        [{"target": BREATHING, "transform": "gain", "params": {"factor": 0.9}}],
+    )
 
-    result = _invoke_apply(cli_runner, game_root, "--transformation", "unreliable-hearing")
+    result = _invoke_apply(cli_runner, game_root, "--profile", str(profile_path))
 
     assert result.exit_code == 2
     assert "WAV" in _combined(result)
@@ -397,8 +472,13 @@ def test_missing_required_transform_parameter_returns_exit_code_2(
     assert "parâmetro obrigatório ausente" in _combined(result)
 
 
-def test_profile_plan_raises_for_missing_target(game_root: Path) -> None:
-    profile = load_profile(PROFILES_DIR / "unreliable-hearing.json")
+def test_profile_plan_raises_for_missing_target(game_root: Path, tmp_path: Path) -> None:
+    profile_path = _write_profile_json(
+        tmp_path / "missing-target.json",
+        "missing-target",
+        [{"target": BREATHING, "transform": "gain", "params": {"factor": 0.9}}],
+    )
+    profile = load_profile(profile_path)
     transformation = ProfileTransformation(profile, PROJECT_ROOT)
     (game_root / BREATHING).unlink()
 

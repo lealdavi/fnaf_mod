@@ -65,13 +65,20 @@ def test_load_mirror_mode_profile() -> None:
         (UNRELIABLE_HEARING_PROFILE, "unreliable-hearing"),
     ],
 )
-def test_load_audio_profiles(path: Path, name: str) -> None:
-    profile = load_profile(path)
+def test_load_unreliable_hearing_swap_profile(path: Path, name: str) -> None:
+    profile = load_swap_profile(path)
 
     assert profile.name == name
-    assert profile.version == 1
+    assert profile.version == 2
     assert profile.seed == 2026
-    assert profile.operations
+    assert len(profile.operations) == 3
+    assert {operation.buffer_size for operation in profile.operations} == {
+        9600,
+        105840,
+        211680,
+    }
+    assert all(operation.transform == "unreliable" for operation in profile.operations)
+    assert all(operation.params == {} for operation in profile.operations)
 
 
 def test_load_meme_nightmare_swap_profile() -> None:

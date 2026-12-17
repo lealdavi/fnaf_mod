@@ -1,8 +1,11 @@
 /*
- * Diagnostic proxy for dsound.dll (32-bit, C version).
+ * Diagnostic + transformation proxy for dsound.dll (32-bit, C version).
  * Logs DirectSound activity to <exe dir>\dsound_proxy.log and forwards
  * every call to the real C:\Windows\System32 (SysWOW64) dsound.dll.
- * This build ONLY observes; it does not substitute audio.
+ * Optional runtime audio processing, configured by transform_mode.txt and
+ * swap_*.bin next to the game executable:
+ *   - swap_stereo / invert / unreliable (composite global profile mode)
+ *   - full buffer substitution from swap_<size>.bin
  */
 
 #define WIN32_LEAN_AND_MEAN
@@ -11,6 +14,7 @@
 #define CINTERFACE
 #include <dsound.h>
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -65,6 +69,17 @@ static void Log(const char* fmt, ...) {
 }
 
 /* ---------------------------------------------------------------------------
+ * Diagnostics
+ * --------------------------------------------------------------------------- */
+
+/* Fingerprint capture: diagnostic-only. When enabled, the proxy hashes the
+ * first bytes of each sound written at offset 0, logs "NEW SOUND EVENT"
+ * entries and dumps fingerprint_<size>_<hash>.bin files next to the game exe.
+ * Disabled by default: it does synchronous file writes on the audio path and
+ * no runtime feature depends on it. Set to 1 to re-enable for investigations. */
+#define FINGERPRINT_CAPTURE_ENABLED 0
+
+/* ---------------------------------------------------------------------------
  * Audio substitution state
  * --------------------------------------------------------------------------- */
 
@@ -74,7 +89,8 @@ static void Log(const char* fmt, ...) {
 typedef enum {
     TRANSFORM_NONE = 0,
     TRANSFORM_SWAP_STEREO = 1,
-    TRANSFORM_INVERT = 2
+    TRANSFORM_INVERT = 2,
+    TRANSFORM_UNRELIABLE = 3
 } TransformMode;
 
 typedef struct {
@@ -204,6 +220,8 @@ static void LoadTransformations(void) {
                 mode = TRANSFORM_SWAP_STEREO;
             } else if (strcmp(modeStr, "invert") == 0) {
                 mode = TRANSFORM_INVERT;
+            } else if (strcmp(modeStr, "unreliable") == 0) {
+                mode = TRANSFORM_UNRELIABLE;
             }
             
             if (mode != TRANSFORM_NONE && (bufferSize == 9600 || bufferSize == 105840 || bufferSize == 211680)) {
@@ -330,6 +348,113 @@ typedef struct MyDS MyDS;
 typedef struct MyDSVtbl MyDSVtbl;
 
 /* ---------------------------------------------------------------------------
+ * Unreliable composite mode (MVP)
+ *
+ * One fixed effect chain applied to every configured buffer:
+ *   gain -> pitch -> echo, plus playback rate via effective frequency.
+ * Values are hardcoded on purpose (the profile carries no parameters in the
+ * MVP); tune them here and rebuild the proxy.
+ * --------------------------------------------------------------------------- */
+
+#define UNRELIABLE_GAIN            0.85
+#define UNRELIABLE_RATE            0.94   /* playback-rate factor (frequency) */
+#define UNRELIABLE_RATE_HEAVY      0.90   /* extra drag for the 105840 buffer (jumpscares/footsteps) */
+#define UNRELIABLE_PITCH_SEMITONES (-1.0)
+#define UNRELIABLE_ECHO_DELAY_MS   90.0
+#define UNRELIABLE_ECHO_DECAY      0.30
+#define UNRELIABLE_HIST_MARGIN     1024   /* extra pitch-history frames */
+
+typedef struct {
+    DWORD frameBytes;      /* bytes per PCM frame (1, 2 or 4) */
+    DWORD rate;           /* sample rate captured at init */
+    double pitchStep;     /* input frames consumed per output frame */
+    /* Streaming state (frames since the last sound boundary) */
+    DWORD inCount;        /* input frames stored in inHist */
+    DWORD outCount;       /* output frames stored in outHist */
+    double pitchPos;      /* absolute input position of the next output frame */
+    BYTE* inHist;         /* ring with the most recent input frames (post-gain) */
+    DWORD inHistFrames;
+    BYTE* outHist;        /* ring with the last echoDelayFrames frames (post-pitch) */
+    DWORD echoDelayFrames;
+    /* Click-free resync of the pitch read position on long streams */
+    DWORD xfadeFrames;    /* crossfade length in frames (~10 ms) */
+    DWORD resyncRemaining;/* frames left in the active crossfade (0 = none) */
+    double resyncFrom;    /* lagged read position during the crossfade */
+    double resyncTo;      /* near-live read position during the crossfade */
+    BOOL resyncLogged;    /* log only the first resync per buffer */
+    /* Effective frequency handling */
+    DWORD requestedFreq;  /* frequency the game asked for (0 = format rate) */
+    BOOL freqApplied;     /* scaled frequency already pushed to the real buffer */
+} UnreliableState;
+
+static double UnreliableRateFor(DWORD totalBytes) {
+    /* 105840 carries footsteps, doors and jumpscares: those sounds get the
+       strongest drag. All other buffers use the default factor. */
+    if (totalBytes == 105840) return UNRELIABLE_RATE_HEAVY;
+    return UNRELIABLE_RATE;
+}
+
+static DWORD UnreliableScaleFreq(DWORD base, DWORD totalBytes) {
+    if (base == 0) return 0;
+    DWORD scaled = (DWORD)((double)base * UnreliableRateFor(totalBytes) + 0.5);
+    if (scaled == 0) scaled = base;
+    if (scaled < DSBFREQUENCY_MIN) scaled = DSBFREQUENCY_MIN;
+    if (scaled > DSBFREQUENCY_MAX) scaled = DSBFREQUENCY_MAX;
+    return scaled;
+}
+
+static void ResetUnreliableState(UnreliableState* st) {
+    if (!st) return;
+    st->inCount = 0;
+    st->outCount = 0;
+    st->pitchPos = 0.0;
+    st->resyncRemaining = 0;
+    st->resyncFrom = 0.0;
+    st->resyncTo = 0.0;
+    if (st->inHist) {
+        ZeroMemory(st->inHist, (size_t)st->inHistFrames * st->frameBytes);
+    }
+    if (st->outHist) {
+        ZeroMemory(st->outHist, (size_t)st->echoDelayFrames * st->frameBytes);
+    }
+}
+
+static void UnreliableGetFrame(const BYTE* p, WORD channels, WORD bits, double* out) {
+    if (bits == 16) {
+        const short* s = (const short*)p;
+        out[0] = (double)s[0];
+        out[1] = (channels == 2) ? (double)s[1] : 0.0;
+    } else {
+        /* DirectSound 8-bit PCM is unsigned, centred at 128. */
+        out[0] = (double)p[0] - 128.0;
+        out[1] = (channels == 2) ? ((double)p[1] - 128.0) : 0.0;
+    }
+}
+
+static short UnreliableClamp16(double v) {
+    if (v <= -32768.0) return -32768;
+    if (v >= 32767.0) return 32767;
+    return (short)(v + (v >= 0.0 ? 0.5 : -0.5));
+}
+
+static BYTE UnreliableClamp8(double v) {
+    if (v <= 0.0) return 0;
+    if (v >= 255.0) return 255;
+    return (BYTE)(v + 0.5);
+}
+
+static void UnreliablePutFrame(BYTE* p, WORD channels, WORD bits, const double* in) {
+    if (bits == 16) {
+        short* s = (short*)p;
+        s[0] = UnreliableClamp16(in[0]);
+        if (channels == 2) s[1] = UnreliableClamp16(in[1]);
+    } else {
+        p[0] = UnreliableClamp8(in[0] + 128.0);
+        if (channels == 2) p[1] = UnreliableClamp8(in[1] + 128.0);
+    }
+}
+
+/* ---------------------------------------------------------------------------
  * Wrapped IDirectSound
  * --------------------------------------------------------------------------- */
 
@@ -401,7 +526,181 @@ struct MyBuf {
     DWORD fingerprintSize;
     /* Track last captured hash to detect new sounds */
     DWORD lastCapturedHash;
+    /* Unreliable composite mode state (lazy; NULL when not applicable) */
+    UnreliableState* unreliable;
+    BOOL unreliableSkipLogged;
 };
+
+/* ---------------------------------------------------------------------------
+ * Unreliable composite processing (needs the complete MyBuf)
+ * --------------------------------------------------------------------------- */
+
+static void FreeUnreliableState(MyBuf* self) {
+    UnreliableState* st = self->unreliable;
+    if (!st) return;
+    if (st->inHist) HeapFree(GetProcessHeap(), 0, st->inHist);
+    if (st->outHist) HeapFree(GetProcessHeap(), 0, st->outHist);
+    HeapFree(GetProcessHeap(), 0, st);
+    self->unreliable = NULL;
+}
+
+static UnreliableState* EnsureUnreliableState(MyBuf* self) {
+    if (self->unreliable) return self->unreliable;
+    WORD channels = self->channels;
+    WORD bits = self->bits;
+    DWORD rate = self->rate;
+    if ((channels != 1 && channels != 2) || (bits != 8 && bits != 16) || rate == 0) {
+        return NULL;
+    }
+    DWORD frameBytes = (DWORD)channels * (bits / 8);
+    DWORD totalFrames = frameBytes ? self->totalBytes / frameBytes : 0;
+    DWORD echoDelayFrames = (DWORD)((double)rate * UNRELIABLE_ECHO_DELAY_MS / 1000.0 + 0.5);
+    if (echoDelayFrames < 1) echoDelayFrames = 1;
+    /* Pitch reads lag (1 - step) * frames behind the input stream; keep a full
+       buffer pass plus margin so ordinary sounds never need to resync. */
+    DWORD inHistFrames = totalFrames + UNRELIABLE_HIST_MARGIN;
+
+    BYTE* inHist = (BYTE*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY,
+                                     (size_t)inHistFrames * frameBytes);
+    BYTE* outHist = (BYTE*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY,
+                                      (size_t)echoDelayFrames * frameBytes);
+    UnreliableState* st = (inHist && outHist)
+        ? (UnreliableState*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(UnreliableState))
+        : NULL;
+    if (!st) {
+        if (inHist) HeapFree(GetProcessHeap(), 0, inHist);
+        if (outHist) HeapFree(GetProcessHeap(), 0, outHist);
+        return NULL;
+    }
+    st->frameBytes = frameBytes;
+    st->rate = rate;
+    st->pitchStep = pow(2.0, UNRELIABLE_PITCH_SEMITONES / 12.0);
+    st->inHist = inHist;
+    st->inHistFrames = inHistFrames;
+    st->outHist = outHist;
+    st->echoDelayFrames = echoDelayFrames;
+    st->xfadeFrames = (DWORD)((double)rate * 0.010 + 0.5);
+    if (st->xfadeFrames < 16) st->xfadeFrames = 16;
+    self->unreliable = st;
+    Log("  Unreliable init buf=%p totalBytes=%u ch=%u bits=%u rate=%u frameBytes=%u echoFrames=%u inHistFrames=%u xfade=%u pitchStep=%.5f\n",
+        (void*)self, self->totalBytes, channels, bits, rate,
+        frameBytes, echoDelayFrames, inHistFrames, st->xfadeFrames, st->pitchStep);
+    return st;
+}
+
+static void ApplyUnreliableFrequency(MyBuf* self) {
+    UnreliableState* st = self->unreliable;
+    if (!st || st->freqApplied) return;
+    DWORD base = st->requestedFreq ? st->requestedFreq : self->rate;
+    if (!base) return;
+    DWORD scaled = UnreliableScaleFreq(base, self->totalBytes);
+    st->freqApplied = TRUE;  /* never retry on every chunk */
+    HRESULT hr = self->real->lpVtbl->SetFrequency(self->real, scaled);
+    if (SUCCEEDED(hr)) {
+        Log("  Unreliable freq buf=%p totalBytes=%u %u -> %u (x%.2f)\n",
+            (void*)self, self->totalBytes, base, scaled, UnreliableRateFor(self->totalBytes));
+    } else {
+        Log("  Unreliable freq buf=%p FAILED hr=0x%08X (PCM effects continue)\n",
+            (void*)self, (unsigned)hr);
+    }
+}
+
+/* Reads one pitched frame from inHist at the given fractional position. */
+static void UnreliableReadAt(const UnreliableState* st, WORD channels, WORD bits,
+                             double pos, double* out) {
+    DWORD i0 = (DWORD)pos;
+    double frac = pos - (double)i0;
+    double va[2] = {0.0, 0.0};
+    UnreliableGetFrame(st->inHist + (size_t)(i0 % st->inHistFrames) * st->frameBytes,
+                       channels, bits, va);
+    if (frac > 0.0) {
+        double vb[2] = {0.0, 0.0};
+        UnreliableGetFrame(st->inHist + (size_t)((i0 + 1) % st->inHistFrames) * st->frameBytes,
+                           channels, bits, vb);
+        double w = 1.0 - frac;
+        out[0] = va[0] * w + vb[0] * frac;
+        out[1] = (channels == 2) ? (va[1] * w + vb[1] * frac) : 0.0;
+    } else {
+        out[0] = va[0];
+        out[1] = va[1];
+    }
+}
+
+static void ApplyUnreliableChunk(MyBuf* self, UnreliableState* st, BYTE* p, DWORD bytes) {
+    WORD channels = self->channels;
+    WORD bits = self->bits;
+    DWORD frameBytes = st->frameBytes;
+    if (!p || bytes < frameBytes) return;
+    DWORD frames = bytes / frameBytes;  /* trailing partial frames are left untouched */
+
+    for (DWORD i = 0; i < frames; i++) {
+        BYTE* frame = p + (size_t)i * frameBytes;
+        double dry[2] = {0.0, 0.0};
+        UnreliableGetFrame(frame, channels, bits, dry);
+
+        /* 1) gain (saturates only when written back) */
+        dry[0] *= UNRELIABLE_GAIN;
+        if (channels == 2) dry[1] *= UNRELIABLE_GAIN;
+
+        /* 2) store the gained frame so pitch reads can lag behind the stream */
+        BYTE* inSlot = st->inHist + (size_t)(st->inCount % st->inHistFrames) * frameBytes;
+        UnreliablePutFrame(inSlot, channels, bits, dry);
+
+        /* 3) pitch: interpolate the input stream at the fractional read
+           position. On long streams without a sound boundary the lagged read
+           eventually reaches the end of the input ring; it is then crossfaded
+           back to a near-live position so the resync stays click-free. */
+        double pd[2] = {0.0, 0.0};
+        if (st->resyncRemaining == 0) {
+            double pos = st->pitchPos;
+            DWORD lag = st->inCount - (DWORD)pos;  /* pos never passes inCount */
+            if (lag + st->xfadeFrames + 8 >= st->inHistFrames && st->inCount >= 2) {
+                if (!st->resyncLogged) {
+                    st->resyncLogged = TRUE;
+                    Log("  Unreliable resync buf=%p totalBytes=%u (long stream, crossfade %u frames)\n",
+                        (void*)self, self->totalBytes, st->xfadeFrames);
+                }
+                st->resyncFrom = pos;
+                st->resyncTo = (double)(st->inCount - 2);
+                st->resyncRemaining = st->xfadeFrames;
+            } else {
+                UnreliableReadAt(st, channels, bits, pos, pd);
+                st->pitchPos = pos + st->pitchStep;
+            }
+        }
+        if (st->resyncRemaining > 0) {
+            double w = 1.0 - (double)st->resyncRemaining / (double)st->xfadeFrames;
+            double a[2] = {0.0, 0.0};
+            double b[2] = {0.0, 0.0};
+            UnreliableReadAt(st, channels, bits, st->resyncFrom, a);
+            UnreliableReadAt(st, channels, bits, st->resyncTo, b);
+            pd[0] = a[0] * (1.0 - w) + b[0] * w;
+            pd[1] = (channels == 2) ? (a[1] * (1.0 - w) + b[1] * w) : 0.0;
+            st->resyncFrom += st->pitchStep;
+            st->resyncTo += st->pitchStep;
+            st->resyncRemaining--;
+            st->pitchPos = st->resyncTo;
+        }
+
+        /* 4) echo: mix one delayed, attenuated copy of the pitched output */
+        BYTE* outSlot = st->outHist + (size_t)(st->outCount % st->echoDelayFrames) * frameBytes;
+        double delayed[2] = {0.0, 0.0};
+        if (st->outCount >= st->echoDelayFrames) {
+            /* This slot still holds the frame written echoDelayFrames ago. */
+            UnreliableGetFrame(outSlot, channels, bits, delayed);
+        }
+        UnreliablePutFrame(outSlot, channels, bits, pd);
+
+        /* 5) final mix with format-correct saturation */
+        double out[2];
+        out[0] = pd[0] + UNRELIABLE_ECHO_DECAY * delayed[0];
+        out[1] = pd[1] + UNRELIABLE_ECHO_DECAY * delayed[1];
+        UnreliablePutFrame(frame, channels, bits, out);
+
+        st->inCount++;
+        st->outCount++;
+    }
+}
 
 /* ---------------------------------------------------------------------------
  * MyDS implementations
@@ -529,6 +828,11 @@ static HRESULT CALLBACK MyBuf_GetPan(MyBuf* self, LPLONG pan) {
     return self->real->lpVtbl->GetPan(self->real, pan);
 }
 static HRESULT CALLBACK MyBuf_GetFrequency(MyBuf* self, LPDWORD freq) {
+    /* Report the frequency the game asked for, not the scaled one. */
+    if (self->unreliable && self->unreliable->requestedFreq) {
+        if (freq) *freq = self->unreliable->requestedFreq;
+        return DS_OK;
+    }
     return self->real->lpVtbl->GetFrequency(self->real, freq);
 }
 static HRESULT CALLBACK MyBuf_GetStatus(MyBuf* self, LPDWORD status) {
@@ -556,10 +860,18 @@ static HRESULT CALLBACK MyBuf_Lock(MyBuf* self, DWORD offset, DWORD bytes,
     return hr;
 }
 static HRESULT CALLBACK MyBuf_Play(MyBuf* self, DWORD r1, DWORD r2, DWORD flags) {
+    if (self->unreliable) {
+        /* A new sound is starting: clear echo/pitch continuity state. */
+        ResetUnreliableState(self->unreliable);
+    }
     Log("  Play buf=%p totalBytes=%u flags=0x%X\n", (void*)self, self->totalBytes, flags);
     return self->real->lpVtbl->Play(self->real, r1, r2, flags);
 }
 static HRESULT CALLBACK MyBuf_SetCurrentPosition(MyBuf* self, DWORD pos) {
+    if (self->unreliable) {
+        /* Rewinding marks a new sound: clear echo/pitch continuity state. */
+        ResetUnreliableState(self->unreliable);
+    }
     return self->real->lpVtbl->SetCurrentPosition(self->real, pos);
 }
 static HRESULT CALLBACK MyBuf_SetFormat(MyBuf* self, LPCWAVEFORMATEX fmt) {
@@ -567,6 +879,10 @@ static HRESULT CALLBACK MyBuf_SetFormat(MyBuf* self, LPCWAVEFORMATEX fmt) {
         self->channels = fmt->nChannels;
         self->bits = fmt->wBitsPerSample;
         self->rate = fmt->nSamplesPerSec;
+        if (self->unreliable) {
+            /* Format changed: rebuild the effect state for the new format. */
+            FreeUnreliableState(self);
+        }
         Log("  SetFormat buf=%p tag=%u ch=%u rate=%u align=%u bits=%u\n",
             (void*)self, fmt->wFormatTag, fmt->nChannels, fmt->nSamplesPerSec,
             fmt->nBlockAlign, fmt->wBitsPerSample);
@@ -585,6 +901,17 @@ static HRESULT CALLBACK MyBuf_SetPan(MyBuf* self, LONG pan) {
     return self->real->lpVtbl->SetPan(self->real, effective);
 }
 static HRESULT CALLBACK MyBuf_SetFrequency(MyBuf* self, DWORD freq) {
+    if (FindTransformation(self->totalBytes) == TRANSFORM_UNRELIABLE) {
+        UnreliableState* st = EnsureUnreliableState(self);
+        if (st) {
+            /* Remember what the game asked for and scale it once; repeated
+               calls must not compound the rate factor. */
+            DWORD base = (freq == DSBFREQUENCY_ORIGINAL && self->rate) ? self->rate : freq;
+            st->requestedFreq = base;
+            return self->real->lpVtbl->SetFrequency(
+                self->real, UnreliableScaleFreq(base, self->totalBytes));
+        }
+    }
     return self->real->lpVtbl->SetFrequency(self->real, freq);
 }
 static HRESULT CALLBACK MyBuf_Stop(MyBuf* self) {
@@ -592,6 +919,7 @@ static HRESULT CALLBACK MyBuf_Stop(MyBuf* self) {
     return self->real->lpVtbl->Stop(self->real);
 }
 static HRESULT CALLBACK MyBuf_Unlock(MyBuf* self, LPVOID p1, DWORD b1, LPVOID p2, DWORD b2) {
+#if FINGERPRINT_CAPTURE_ENABLED
     /* CAPTURE FINGERPRINT: capture only at buffer start (offset=0) to avoid streaming chunks */
     if (p1 && b1 > 0 && self->lastOffset == 0) {
         /* Capture up to 1024 bytes as fingerprint */
@@ -637,7 +965,8 @@ static HRESULT CALLBACK MyBuf_Unlock(MyBuf* self, LPVOID p1, DWORD b1, LPVOID p2
             Log("=====================\n");
         }
     }
-    
+#endif /* FINGERPRINT_CAPTURE_ENABLED */
+
     /* SUBSTITUTION: overwrite with swap data if available */
     const BYTE* substitution = FindSubstitution(self->totalBytes);
     if (substitution && self->totalBytes > 0 && p1 && b1 > 0) {
@@ -688,6 +1017,21 @@ static HRESULT CALLBACK MyBuf_Unlock(MyBuf* self, LPVOID p1, DWORD b1, LPVOID p2
                     ApplyInversion((BYTE*)p2, b2, self->bits);
                 }
                 break;
+            case TRANSFORM_UNRELIABLE: {
+                UnreliableState* st = EnsureUnreliableState(self);
+                if (st) {
+                    ApplyUnreliableFrequency(self);
+                    ApplyUnreliableChunk(self, st, (BYTE*)p1, b1);
+                    if (p2 && b2 > 0) {
+                        ApplyUnreliableChunk(self, st, (BYTE*)p2, b2);
+                    }
+                } else if (!self->unreliableSkipLogged) {
+                    self->unreliableSkipLogged = TRUE;
+                    Log("  Unreliable skip buf=%p totalBytes=%u: unsupported format (ch=%u bits=%u rate=%u)\n",
+                        (void*)self, self->totalBytes, self->channels, self->bits, self->rate);
+                }
+                break;
+            }
             default:
                 break;
         }

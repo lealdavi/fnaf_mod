@@ -25,7 +25,8 @@ class SwapTransformation(Transformation):
         """Gera os arquivos necessários para este profile.
         
         Para operações 'replace': gera swap_*.bin (substituição completa)
-        Para operações 'swap_stereo'/'invert': gera transform_mode.txt (transformação em runtime)
+        Para operações 'swap_stereo'/'invert'/'unreliable': gera transform_mode.txt
+        (transformação em runtime)
         
         Returns:
             Tuple de TransformStep
@@ -38,11 +39,16 @@ class SwapTransformation(Transformation):
         # Separa operações por tipo
         replace_ops = []  # Operações que geram swap_*.bin
         transform_ops = []  # Operações que geram transform_mode.txt
-        
+
         for operation in self.profile.operations:
             if operation.transform == "replace":
                 replace_ops.append(operation)
-            elif operation.transform in ("swap_stereo", "swap_stereo_channels", "invert"):
+            elif operation.transform in ("swap_stereo", "swap_stereo_channels", "invert", "unreliable"):
+                if operation.transform == "unreliable" and operation.params:
+                    raise TransformationError(
+                        "operação 'unreliable' não aceita parâmetros; "
+                        "a cadeia de efeitos é fixa na implementação (params devem ser vazios)"
+                    )
                 transform_ops.append(operation)
             else:
                 raise TransformationError(
@@ -83,7 +89,7 @@ class SwapTransformation(Transformation):
                     payload=swap_data
                 ))
         
-        # Processa operações de transformação (swap_stereo, invert)
+        # Processa operações de transformação (swap_stereo, invert, unreliable)
         if transform_ops:
             transformations = []
             for operation in transform_ops:

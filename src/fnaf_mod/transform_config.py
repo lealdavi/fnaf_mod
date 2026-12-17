@@ -12,7 +12,7 @@ def create_transform_config(game_root: Path, transformations: list[tuple[int, st
         game_root: Diretório do jogo
         transformations: Lista de tuplas (buffer_size, mode)
             - buffer_size: 9600, 105840 ou 211680
-            - mode: "swap_stereo", "invert", ou "none"
+            - mode: "swap_stereo", "invert", "unreliable", ou "none"
     
     Returns:
         Caminho para o transform_mode.txt criado

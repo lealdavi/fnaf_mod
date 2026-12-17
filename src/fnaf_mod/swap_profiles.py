@@ -14,6 +14,7 @@ TransformName = Literal[
     "swap_stereo_channels",  # Alias para swap_stereo (compatibilidade)
     "gain",  # Aplica ganho ao buffer
     "invert",  # Inverte polaridade do sinal
+    "unreliable",  # Cadeia composta global (ganho, taxa, pitch, eco)
 ]
 
 

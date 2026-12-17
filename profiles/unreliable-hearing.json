@@ -1,73 +1,23 @@
 {
   "name": "unreliable-hearing",
-  "version": 1,
+  "version": 2,
   "seed": 2026,
-  "description": "Distorce sutilmente o áudio para simular uma audição não confiável.",
+  "description": "Aplica efeitos globais de audição não confiável via dsound.dll.",
   "operations": [
     {
-      "target": "sounds/breathing1.wav",
-      "transform": "gain",
-      "params": {
-        "factor": 0.92
-      }
+      "buffer_size": 9600,
+      "transform": "unreliable",
+      "params": {}
     },
     {
-      "target": "sounds/breathing1.wav",
-      "transform": "pitch_shift",
-      "params": {
-        "semitones": -0.35
-      }
+      "buffer_size": 105840,
+      "transform": "unreliable",
+      "params": {}
     },
     {
-      "target": "sounds/breath.wav",
-      "transform": "gain",
-      "params": {
-        "factor": 1.06
-      }
-    },
-    {
-      "target": "sounds/kitchen.wav",
-      "transform": "time_stretch",
-      "params": {
-        "rate": 0.98
-      }
-    },
-    {
-      "target": "sounds/kitchen.wav",
-      "transform": "echo",
-      "params": {
-        "delay_ms": 45.0,
-        "decay": 0.18
-      }
-    },
-    {
-      "target": "sounds/fredlaugh1.wav",
-      "transform": "pitch_shift",
-      "params": {
-        "semitones": 0.25
-      }
-    },
-    {
-      "target": "sounds/distantlaugh.wav",
-      "transform": "echo",
-      "params": {
-        "delay_ms": 70.0,
-        "decay": 0.12
-      }
-    },
-    {
-      "target": "sounds/walk1b.wav",
-      "transform": "time_stretch",
-      "params": {
-        "rate": 1.03
-      }
-    },
-    {
-      "target": "sounds/walk1b.wav",
-      "transform": "gain",
-      "params": {
-        "factor": 0.95
-      }
+      "buffer_size": 211680,
+      "transform": "unreliable",
+      "params": {}
     }
   ]
 }
