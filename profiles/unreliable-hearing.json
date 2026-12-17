@@ -5,35 +5,35 @@
   "description": "Distorce sutilmente o áudio para simular uma audição não confiável.",
   "operations": [
     {
-      "target": "audio/footsteps_left.wav",
+      "target": "sounds/breathing1.wav",
       "transform": "gain",
       "params": {
         "factor": 0.92
       }
     },
     {
-      "target": "audio/footsteps_left.wav",
+      "target": "sounds/breathing1.wav",
       "transform": "pitch_shift",
       "params": {
         "semitones": -0.35
       }
     },
     {
-      "target": "audio/breathing.wav",
+      "target": "sounds/breath.wav",
       "transform": "gain",
       "params": {
         "factor": 1.06
       }
     },
     {
-      "target": "audio/breathing.wav",
+      "target": "sounds/kitchen.wav",
       "transform": "time_stretch",
       "params": {
         "rate": 0.98
       }
     },
     {
-      "target": "audio/door_creak.wav",
+      "target": "sounds/kitchen.wav",
       "transform": "echo",
       "params": {
         "delay_ms": 45.0,
@@ -41,21 +41,14 @@
       }
     },
     {
-      "target": "audio/door_creak.wav",
+      "target": "sounds/fredlaugh1.wav",
       "transform": "pitch_shift",
       "params": {
         "semitones": 0.25
       }
     },
     {
-      "target": "audio/ambience.wav",
-      "transform": "time_stretch",
-      "params": {
-        "rate": 1.03
-      }
-    },
-    {
-      "target": "audio/ambience.wav",
+      "target": "sounds/distantlaugh.wav",
       "transform": "echo",
       "params": {
         "delay_ms": 70.0,
@@ -63,7 +56,14 @@
       }
     },
     {
-      "target": "audio/ambience.wav",
+      "target": "sounds/walk1b.wav",
+      "transform": "time_stretch",
+      "params": {
+        "rate": 1.03
+      }
+    },
+    {
+      "target": "sounds/walk1b.wav",
       "transform": "gain",
       "params": {
         "factor": 0.95

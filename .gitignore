@@ -218,3 +218,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local Windows audio proxy build artifacts
+/audio_hook/*.dll
+/audio_hook/*.obj
+/audio_hook/*.exp
+/audio_hook/*.lib
+/audio_hook/*.o
+/audio_hook/*.a

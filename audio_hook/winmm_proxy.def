@@ -1,0 +1,24 @@
+LIBRARY winmm
+EXPORTS
+    waveOutOpen=waveOutOpen@24
+    waveOutWrite=waveOutWrite@12
+    waveOutPrepareHeader=waveOutPrepareHeader@12
+    waveOutUnprepareHeader=waveOutUnprepareHeader@12
+    waveOutReset=waveOutReset@4
+    waveOutClose=waveOutClose@4
+    waveOutGetVolume=waveOutGetVolume@8
+    waveOutSetVolume=waveOutSetVolume@8
+    PlaySoundA=PlaySoundA@12
+    PlaySoundW=PlaySoundW@12
+    sndPlaySoundA=sndPlaySoundA@8
+    sndPlaySoundW=sndPlaySoundW@8
+    timeGetTime=timeGetTime@0
+    timeBeginPeriod=timeBeginPeriod@4
+    timeEndPeriod=timeEndPeriod@4
+    timeSetEvent=timeSetEvent@20
+    timeKillEvent=timeKillEvent@4
+    mciSendCommandW=mciSendCommandW@16
+    mciSendCommandA=mciSendCommandA@16
+    joyGetPosEx=joyGetPosEx@8
+    joyGetDevCapsA=joyGetDevCapsA@12
+    joyGetDevCapsW=joyGetDevCapsW@12

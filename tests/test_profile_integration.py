@@ -20,18 +20,53 @@ from fnaf_mod.profiles import load_profile
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PROFILES_DIR = PROJECT_ROOT / "profiles"
 PRIMARY = "FiveNightsatFreddys4.exe"
-FOOTSTEPS = "audio/footsteps_left.wav"
-BREATHING = "audio/breathing.wav"
-DOOR_CREAK = "audio/door_creak.wav"
-AMBIENCE = "audio/ambience.wav"
+LEFT_TO_RIGHT_1 = "sounds/left to right 1.wav"
+LEFT_TO_RIGHT_2 = "sounds/left to right 2.wav"
+RIGHT_TO_LEFT_1 = "sounds/right to left 1.wav"
+RIGHT_TO_LEFT_2 = "sounds/right to left 2.wav"
+FOXY_RUN = "sounds/foxyrun1.wav"
+RUN_AND_ENTER = "sounds/runandenter.wav"
+BREATH = "sounds/breath.wav"
+DOOR_CREAK = "sounds/doorcreak1.wav"
+BREATHING = "sounds/breathing1.wav"
+KITCHEN = "sounds/kitchen.wav"
+FRED_LAUGH = "sounds/fredlaugh1.wav"
+DISTANT_LAUGH = "sounds/distantlaugh.wav"
+WALK = "sounds/walk1b.wav"
+TITLE = "sounds/title.wav"
+SCREAM_2 = "sounds/scream2.wav"
+SCREAM_3 = "sounds/scream3.wav"
+ALARM_CLOCK = "sounds/alarmclock4.wav"
 
 ORIGINAL_FRAMES = {
-    FOOTSTEPS: [1000, -1000, 2000, -2000, 3000, -3000],
+    LEFT_TO_RIGHT_1: [1000, -1000, 2000, -2000, 3000, -3000],
+    LEFT_TO_RIGHT_2: [1100, -1100, 2100, -2100],
+    RIGHT_TO_LEFT_1: [1200, -1200, 2200, -2200],
+    RIGHT_TO_LEFT_2: [1300, -1300, 2300, -2300],
+    FOXY_RUN: [1400, -1400, 2400, -2400],
+    RUN_AND_ENTER: [1500, -1500, 2500, -2500],
+    BREATH: [1600, -1600, 2600, -2600],
+    DOOR_CREAK: [1700, -1700, 2700, -2700],
     BREATHING: [100, -200, 300, -400, 500, -600],
-    DOOR_CREAK: [700, -700, 900, -900],
-    AMBIENCE: [250, -250, 350, -350],
+    KITCHEN: [200, -300, 400, -500, 600, -700],
+    FRED_LAUGH: [300, -400, 500, -600, 700, -800] * 100,
+    DISTANT_LAUGH: [400, -500, 600, -700, 800, -900],
+    WALK: [500, -600, 700, -800, 900, -1000],
+    TITLE: [600, -700, 800, -900],
+    SCREAM_2: [700, -800, 900, -1000],
+    SCREAM_3: [800, -900, 1000, -1100],
+    ALARM_CLOCK: [900, -1000, 1100, -1200],
 }
-CHANNELS = {FOOTSTEPS: 2}
+STEREO_TARGETS = {
+    LEFT_TO_RIGHT_1,
+    LEFT_TO_RIGHT_2,
+    RIGHT_TO_LEFT_1,
+    RIGHT_TO_LEFT_2,
+    FOXY_RUN,
+    RUN_AND_ENTER,
+    BREATH,
+    DOOR_CREAK,
+}
 
 
 def _write_wav(path: Path, frames: list[int], *, channels: int = 1, rate: int = 8000) -> None:
@@ -67,11 +102,15 @@ def _combined(result: object) -> str:
 def game_root(tmp_path: Path) -> Path:
     """Cria uma instalação falsa de FNAF 4 com WAVs reais."""
     root = tmp_path / "game"
-    audio = root / "audio"
-    audio.mkdir(parents=True)
+    sounds = root / "sounds"
+    sounds.mkdir(parents=True)
     (root / PRIMARY).write_bytes(b"MZ")
     for target, frames in ORIGINAL_FRAMES.items():
-        _write_wav(audio / Path(target).name, frames, channels=CHANNELS.get(target, 1))
+        _write_wav(
+            sounds / Path(target).name,
+            frames,
+            channels=2 if target in STEREO_TARGETS else 1,
+        )
     return root
 
 
@@ -89,9 +128,10 @@ def _invoke_apply(
 @pytest.mark.parametrize(
     ("profile_name", "targets"),
     [
-        ("mirror-mode", [FOOTSTEPS]),
-        ("unreliable-hearing", [FOOTSTEPS, BREATHING, DOOR_CREAK, AMBIENCE]),
-        ("meme-nightmare", [FOOTSTEPS, BREATHING, DOOR_CREAK]),
+        (
+            "unreliable-hearing",
+            [BREATHING, BREATH, KITCHEN, FRED_LAUGH, DISTANT_LAUGH, WALK],
+        ),
     ],
 )
 def test_apply_and_restore_profile(
@@ -118,19 +158,13 @@ def test_apply_and_restore_profile(
         assert (game_root / target).read_bytes() == originals[target]
 
 
-def test_mirror_profile_swaps_stereo_channels(cli_runner: CliRunner, game_root: Path) -> None:
-    applied = _invoke_apply(cli_runner, game_root, "--transformation", "mirror-mode")
-
-    assert applied.exit_code == 0, _combined(applied)
-    assert _read_frames(game_root / FOOTSTEPS) == [-1000, 1000, -2000, 2000, -3000, 3000]
-
-
-def test_meme_profile_replaces_with_asset_bytes(cli_runner: CliRunner, game_root: Path) -> None:
+def test_meme_profile_creates_swap_bin(cli_runner: CliRunner, game_root: Path) -> None:
+    """meme-nightmare is now a swap profile that creates swap_211680.bin."""
     applied = _invoke_apply(cli_runner, game_root, "--transformation", "meme-nightmare")
 
     assert applied.exit_code == 0, _combined(applied)
-    asset = PROJECT_ROOT / "assets" / "meme" / "airhorn_synth.wav"
-    assert (game_root / FOOTSTEPS).read_bytes() == asset.read_bytes()
+    # Swap profiles create swap_*.bin files instead of modifying WAV targets
+    assert (game_root / "swap_211680.bin").is_file()
 
 
 def test_dry_run_lists_targets_and_operations(cli_runner: CliRunner, game_root: Path) -> None:
@@ -147,7 +181,7 @@ def test_dry_run_lists_targets_and_operations(cli_runner: CliRunner, game_root: 
     )
 
     assert result.exit_code == 0, _combined(result)
-    assert FOOTSTEPS in result.stdout
+    assert BREATHING in result.stdout
     assert "gain(factor=0.92) -> pitch_shift(semitones=-0.35)" in result.stdout
     assert not (game_root / ".fnaf-mod-backup").exists()
 
@@ -208,12 +242,12 @@ def test_normalize_and_echo_defaults_are_applied(
                         "params": {"delay_ms": 10.0},
                     },
                     {
-                        "target": FOOTSTEPS,
+                        "target": LEFT_TO_RIGHT_1,
                         "transform": "swap_stereo_channels",
                         "params": {},
                     },
                     {
-                        "target": FOOTSTEPS,
+                        "target": LEFT_TO_RIGHT_1,
                         "transform": "time_stretch",
                         "params": {"rate": 1.5},
                     },
@@ -227,17 +261,17 @@ def test_normalize_and_echo_defaults_are_applied(
 
     assert result.exit_code == 0, _combined(result)
     assert (game_root / BREATHING).read_bytes()
-    assert _read_frames(game_root / FOOTSTEPS) != ORIGINAL_FRAMES[FOOTSTEPS]
+    assert _read_frames(game_root / LEFT_TO_RIGHT_1) != ORIGINAL_FRAMES[LEFT_TO_RIGHT_1]
 
 
 def test_profiles_text_output(cli_runner: CliRunner) -> None:
     result = cli_runner.invoke(app, ["profiles"])
 
     assert result.exit_code == 0, _combined(result)
-    assert "meme-nightmare (v1) - 3 operações" in result.stdout
-    assert "mirror-mode (v1) - 1 operação" in result.stdout
+    assert "meme-nightmare (v2) - 1 operação [swap]" in result.stdout
+    assert "mirror-mode (v4) - 3 operações [swap]" in result.stdout
     assert "unreliable-hearing (v1) - 9 operações" in result.stdout
-    assert "Substitui sons do jogo por efeitos cômicos sintetizados." in result.stdout
+    assert "Substitui sons longos por zegotinha (via dsound.dll)." in result.stdout
 
 
 def test_profiles_json_output(cli_runner: CliRunner) -> None:
@@ -258,21 +292,20 @@ def test_profile_transformation_groups_chained_operations() -> None:
 
     grouped = dict(transformation.grouped_operations())
 
-    assert [operation.transform for operation in grouped[FOOTSTEPS]] == [
+    assert [operation.transform for operation in grouped[BREATHING]] == [
         "gain",
         "pitch_shift",
     ]
-    assert [operation.transform for operation in grouped[AMBIENCE]] == [
+    assert [operation.transform for operation in grouped[WALK]] == [
         "time_stretch",
-        "echo",
         "gain",
     ]
 
 
 def test_missing_target_returns_exit_code_2(cli_runner: CliRunner, game_root: Path) -> None:
-    (game_root / FOOTSTEPS).unlink()
+    (game_root / BREATHING).unlink()
 
-    result = _invoke_apply(cli_runner, game_root, "--transformation", "mirror-mode")
+    result = _invoke_apply(cli_runner, game_root, "--transformation", "unreliable-hearing")
 
     assert result.exit_code == 2
     assert "arquivo alvo não encontrado" in _combined(result)
@@ -283,9 +316,9 @@ def test_invalid_target_wav_returns_exit_code_2(
     cli_runner: CliRunner,
     game_root: Path,
 ) -> None:
-    (game_root / FOOTSTEPS).write_bytes(b"not a wav")
+    (game_root / BREATHING).write_bytes(b"not a wav")
 
-    result = _invoke_apply(cli_runner, game_root, "--transformation", "mirror-mode")
+    result = _invoke_apply(cli_runner, game_root, "--transformation", "unreliable-hearing")
 
     assert result.exit_code == 2
     assert "WAV" in _combined(result)
@@ -365,9 +398,35 @@ def test_missing_required_transform_parameter_returns_exit_code_2(
 
 
 def test_profile_plan_raises_for_missing_target(game_root: Path) -> None:
-    profile = load_profile(PROFILES_DIR / "mirror-mode.json")
+    profile = load_profile(PROFILES_DIR / "unreliable-hearing.json")
     transformation = ProfileTransformation(profile, PROJECT_ROOT)
-    (game_root / FOOTSTEPS).unlink()
+    (game_root / BREATHING).unlink()
 
     with pytest.raises(TransformationError, match="não encontrado"):
         transformation.plan(GameInstallation(root=game_root))
+
+
+def test_mirror_mode_generates_transform_config(game_root: Path) -> None:
+    """Mirror mode generates transform_mode.txt with all three buffer sizes."""
+    from fnaf_mod.swap_profiles import load_swap_profile
+    from fnaf_mod.swap_transformation import SwapTransformation
+
+    profile = load_swap_profile(PROFILES_DIR / "mirror-mode.json")
+    transformation = SwapTransformation(profile, PROJECT_ROOT)
+    steps = transformation.plan(GameInstallation(root=game_root))
+
+    # Should generate exactly one step: transform_mode.txt
+    assert len(steps) == 1
+    assert steps[0].path == "transform_mode.txt"
+
+    content = steps[0].payload.decode("utf-8").strip()
+    lines = content.split("\n")
+    assert len(lines) == 3
+
+    # Should contain all three buffer sizes with swap_stereo mode
+    parsed = {line.split(":")[0]: line.split(":")[1] for line in lines}
+    assert parsed == {
+        "9600": "swap_stereo",
+        "105840": "swap_stereo",
+        "211680": "swap_stereo",
+    }

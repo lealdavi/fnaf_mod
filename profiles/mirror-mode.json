@@ -1,12 +1,23 @@
 {
   "name": "mirror-mode",
-  "version": 1,
+  "version": 4,
   "seed": 2026,
-  "description": "Inverte os canais estéreo dos arquivos selecionados.",
+  "description": "Inverte áudio estéreo em todos os buffers: troca L/R no PCM e inverte panorama via SetPan.",
   "operations": [
     {
-      "target": "audio/footsteps_left.wav",
-      "transform": "swap_stereo_channels"
+      "buffer_size": 9600,
+      "transform": "swap_stereo",
+      "params": {}
+    },
+    {
+      "buffer_size": 105840,
+      "transform": "swap_stereo",
+      "params": {}
+    },
+    {
+      "buffer_size": 211680,
+      "transform": "swap_stereo",
+      "params": {}
     }
   ]
 }

@@ -1,28 +1,14 @@
 {
   "name": "meme-nightmare",
-  "version": 1,
+  "version": 2,
   "seed": 2026,
-  "description": "Substitui sons do jogo por efeitos cômicos sintetizados.",
+  "description": "Substitui sons longos por zegotinha (via dsound.dll).",
   "operations": [
     {
-      "target": "audio/footsteps_left.wav",
+      "buffer_size": 211680,
       "transform": "replace",
       "params": {
-        "asset": "assets/meme/airhorn_synth.wav"
-      }
-    },
-    {
-      "target": "audio/breathing.wav",
-      "transform": "replace",
-      "params": {
-        "asset": "assets/meme/sad_trombone_synth.wav"
-      }
-    },
-    {
-      "target": "audio/door_creak.wav",
-      "transform": "replace",
-      "params": {
-        "asset": "assets/meme/bonk_synth.wav"
+        "asset": "assets/meme/zegotinha.wav"
       }
     }
   ]
