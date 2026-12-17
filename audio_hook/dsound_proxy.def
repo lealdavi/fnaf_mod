@@ -1,0 +1,6 @@
+LIBRARY dsound
+EXPORTS
+    DirectSoundCreate @1
+    DirectSoundCreate8 @4
+    DirectSoundEnumerateA @2
+    DirectSoundEnumerateW @3
