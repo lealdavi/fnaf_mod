@@ -30,6 +30,9 @@ from fnaf_mod.logger import configure_logging
 from fnaf_mod.mod import ProfileTransformation
 from fnaf_mod.paths import EXPECTED_MANIFEST_NAME, MANIFEST_NAME, backup_directory
 from fnaf_mod.profiles import ProfileOperation, load_profile
+from fnaf_mod.swap_generator import remove_swap_files
+from fnaf_mod.swap_transformation import SwapTransformation
+from fnaf_mod.transform_config import remove_transform_config
 from fnaf_mod.transformations import load_transformations
 
 app = typer.Typer(
@@ -87,15 +90,25 @@ def profiles(json_output: JsonOption = False) -> None:
     except FnafModError as exc:
         _fail(exc, "profiles")
 
-    payload = [
-        {
-            "name": transformation.profile.name,
-            "version": transformation.profile.version,
-            "description": transformation.profile.description,
-            "operations": len(transformation.profile.operations),
-        }
-        for transformation in sorted(loaded, key=lambda item: item.profile.name)
-    ]
+    payload = []
+    for transformation in sorted(loaded, key=lambda item: item.name):
+        if isinstance(transformation, SwapTransformation):
+            payload.append({
+                "name": transformation.profile.name,
+                "version": transformation.profile.version,
+                "description": transformation.profile.description,
+                "operations": len(transformation.profile.operations),
+                "type": "swap",
+            })
+        else:
+            payload.append({
+                "name": transformation.profile.name,
+                "version": transformation.profile.version,
+                "description": transformation.profile.description,
+                "operations": len(transformation.profile.operations),
+                "type": "file",
+            })
+    
     if json_output:
         typer.echo(json.dumps(payload, indent=2, ensure_ascii=False))
     elif not payload:
@@ -104,7 +117,8 @@ def profiles(json_output: JsonOption = False) -> None:
         for item in payload:
             operations = item["operations"]
             label = "operação" if operations == 1 else "operações"
-            typer.echo(f"{item['name']} (v{item['version']}) - {operations} {label}")
+            type_label = "[swap]" if item["type"] == "swap" else "[file]"
+            typer.echo(f"{item['name']} (v{item['version']}) - {operations} {label} {type_label}")
             typer.echo(f"  {item['description']}")
     _log("profiles", "command_ok", profiles=len(payload))
 
@@ -275,6 +289,9 @@ def restore(
             raise typer.Abort()
         HashingBackupManager().restore(backup_dir, root_path)
         (backup_dir / EXPECTED_MANIFEST_NAME).unlink(missing_ok=True)
+        # Remove swap_*.bin e transform_mode.txt gerados por swap transformations
+        removed_swaps = remove_swap_files(root_path)
+        removed_config = remove_transform_config(root_path)
     except FnafModError as exc:
         _fail(exc, "restore")
 
@@ -364,6 +381,18 @@ def _print_plan(selected: Transformation, steps: tuple[TransformStep, ...]) -> N
         for target, operations in selected.grouped_operations():
             chain = " -> ".join(_describe_operation(operation) for operation in operations)
             typer.echo(f"  {target}: {chain}")
+    elif isinstance(selected, SwapTransformation):
+        for step in steps:
+            if step.path.endswith(".bin"):
+                buffer_size = step.path.replace("swap_", "").replace(".bin", "")
+                typer.echo(f"  {step.path}: substituição de buffer ({buffer_size} bytes)")
+            elif step.path == "transform_mode.txt":
+                content = step.payload.decode("utf-8").strip()
+                typer.echo(f"  {step.path}: transformações em runtime")
+                for line in content.split("\n"):
+                    if line:
+                        buffer_size, mode = line.split(":")
+                        typer.echo(f"    - buffer {buffer_size}: {mode}")
     else:
         for step in steps:
             typer.echo(f"  {step.path}")

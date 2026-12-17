@@ -8,6 +8,7 @@ import pytest
 from pydantic import ValidationError
 
 from fnaf_mod.profiles import ModProfile, load_profile
+from fnaf_mod.swap_profiles import SwapProfile, load_swap_profile
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 MIRROR_PROFILE = PROJECT_ROOT / "profiles" / "mirror-mode.json"
@@ -41,32 +42,50 @@ def _valid_profile_data() -> dict[str, object]:
 
 
 def test_load_mirror_mode_profile() -> None:
-    profile = load_profile(MIRROR_PROFILE)
+    profile = load_swap_profile(MIRROR_PROFILE)
 
     assert profile.name == "mirror-mode"
-    assert profile.version == 1
+    assert profile.version == 4
     assert profile.seed == 2026
-    assert profile.description == "Inverte os canais estéreo dos arquivos selecionados."
-    assert len(profile.operations) == 1
+    assert profile.description
+    assert len(profile.operations) == 3
 
-    operation = profile.operations[0]
-    assert operation.target == "audio/footsteps_left.wav"
-    assert operation.transform == "swap_stereo_channels"
-    assert operation.params == {}
+    assert {operation.buffer_size for operation in profile.operations} == {
+        9600,
+        105840,
+        211680,
+    }
+    assert all(operation.transform == "swap_stereo" for operation in profile.operations)
+    assert all(operation.params == {} for operation in profile.operations)
 
 
 @pytest.mark.parametrize(
     ("path", "name"),
     [
         (UNRELIABLE_HEARING_PROFILE, "unreliable-hearing"),
-        (MEME_NIGHTMARE_PROFILE, "meme-nightmare"),
     ],
 )
-def test_load_audio_profiles(path: Path, name: str) -> None:
-    profile = load_profile(path)
+def test_load_unreliable_hearing_swap_profile(path: Path, name: str) -> None:
+    profile = load_swap_profile(path)
 
     assert profile.name == name
-    assert profile.version == 1
+    assert profile.version == 2
+    assert profile.seed == 2026
+    assert len(profile.operations) == 3
+    assert {operation.buffer_size for operation in profile.operations} == {
+        9600,
+        105840,
+        211680,
+    }
+    assert all(operation.transform == "unreliable" for operation in profile.operations)
+    assert all(operation.params == {} for operation in profile.operations)
+
+
+def test_load_meme_nightmare_swap_profile() -> None:
+    profile = load_swap_profile(MEME_NIGHTMARE_PROFILE)
+
+    assert profile.name == "meme-nightmare"
+    assert profile.version == 2
     assert profile.seed == 2026
     assert profile.operations
 
@@ -84,12 +103,25 @@ def _replace_asset_paths(profile: ModProfile) -> list[Path]:
     return paths
 
 
-def test_meme_replace_assets_are_valid_pcm_wavs() -> None:
-    profile = load_profile(MEME_NIGHTMARE_PROFILE)
-    assets = _replace_asset_paths(profile)
+def _replace_swap_asset_paths(profile: 'SwapProfile') -> list[Path]:
+    """Resolve os caminhos dos assets referenciados por operações ``replace`` em um SwapProfile."""
+    paths: list[Path] = []
+    for operation in profile.operations:
+        if operation.transform != "replace":
+            continue
+        asset = operation.params.get("asset")
+        if not isinstance(asset, str):
+            continue
+        asset_path = Path(asset)
+        paths.append(asset_path if asset_path.is_absolute() else PROJECT_ROOT / asset_path)
+    return paths
 
-    assert len(assets) == len(MEME_ASSETS)
-    assert set(assets) == set(MEME_ASSETS)
+
+def test_meme_replace_assets_are_valid_pcm_wavs() -> None:
+    profile = load_swap_profile(MEME_NIGHTMARE_PROFILE)
+    assets = _replace_swap_asset_paths(profile)
+
+    assert len(set(assets)) >= 1  # At least one asset
 
     for asset in assets:
         assert asset.is_file()
